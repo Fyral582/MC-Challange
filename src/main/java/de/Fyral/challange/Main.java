@@ -23,6 +23,9 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.Difficulty;
+import org.bukkit.NamespacedKey;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.advancement.Advancement;
 import org.bukkit.advancement.AdvancementProgress;
 import org.bukkit.attribute.Attribute;
@@ -42,6 +45,7 @@ public class Main extends JavaPlugin implements Listener {
 
     private static Main instance;
     private static final int PRELOAD_RADIUS = 4;
+    private NamespacedKey challengeWorldKey;
     private boolean isRunning = false;
     private FileConfiguration languageConfig;
     private Database database;
@@ -65,6 +69,7 @@ public class Main extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         instance = this;
+        challengeWorldKey = new NamespacedKey(this, "challenge_world");
         saveDefaultConfig();
         getConfig().options().copyDefaults(true);
         saveConfig();
@@ -340,13 +345,24 @@ public class Main extends JavaPlugin implements Listener {
         Player p = event.getPlayer();
         String activeWorldName = getConfig().getString("activeWorld", "world");
         World activeWorld = Bukkit.getWorld(activeWorldName);
+        if (activeWorld == null) return;
 
-        if (activeWorld != null && !p.getWorld().equals(activeWorld)) {
-            Bukkit.getScheduler().runTaskLater(this, () -> {
-                if (!p.isOnline()) return;
-                resetPlayerState(p, activeWorld);
-            }, 10L);
+        // Am Spieler wird gespeichert, zu welcher Challenge-Welt er gehoert. Nur wer einen Reset verpasst hat
+        // oder neu ist, wird zurueckgesetzt, egal ob er gerade im Nether oder End steht
+        PersistentDataContainer data = p.getPersistentDataContainer();
+        String playerWorld = data.get(challengeWorldKey, PersistentDataType.STRING);
+        if (activeWorldName.equals(playerWorld)) return;
+
+        // Spieler von vor diesem Update haben noch keine Markierung: nicht loeschen, wenn sie in der aktuellen Challenge sind
+        if (playerWorld == null && (p.getWorld().equals(activeWorld) || p.getWorld().getEnvironment() != World.Environment.NORMAL)) {
+            data.set(challengeWorldKey, PersistentDataType.STRING, activeWorldName);
+            return;
         }
+
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!p.isOnline()) return;
+            resetPlayerState(p, activeWorld);
+        }, 10L);
     }
 
     private void resetPlayerState(Player p, World world) {
@@ -373,6 +389,9 @@ public class Main extends JavaPlugin implements Listener {
         p.setRespawnLocation(null, true);
         p.undiscoverRecipes(new ArrayList<>(p.getDiscoveredRecipes()));
         revokeAllAdvancements(p);
+        if (world != null) {
+            p.getPersistentDataContainer().set(challengeWorldKey, PersistentDataType.STRING, world.getName());
+        }
         p.setGameMode(GameMode.SURVIVAL);
 
         if (world != null) {
