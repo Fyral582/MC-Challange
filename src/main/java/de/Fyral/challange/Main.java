@@ -23,7 +23,12 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.Difficulty;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.PortalType;
+import org.bukkit.event.entity.EntityPortalEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.advancement.Advancement;
@@ -46,6 +51,8 @@ public class Main extends JavaPlugin implements Listener {
     private static Main instance;
     private static final int PRELOAD_RADIUS = 4;
     private NamespacedKey challengeWorldKey;
+    private static final String NETHER_SUFFIX = "_nether";
+    private static final String END_SUFFIX = "_the_end";
     private boolean isRunning = false;
     private FileConfiguration languageConfig;
     private Database database;
@@ -276,8 +283,8 @@ public class Main extends JavaPlugin implements Listener {
         newWorld.removePluginChunkTickets(this);
 
         // Erst entladen, wenn niemand mehr drin ist, sonst verweigert Bukkit das Unload
-        if (!oldWorldName.isEmpty() && !oldWorldName.equals(newWorld.getName()) && Bukkit.getWorld(oldWorldName) != null) {
-            Bukkit.unloadWorld(oldWorldName, false);
+        if (!oldWorldName.isEmpty() && !oldWorldName.equals(newWorld.getName())) {
+            unloadChallengeWorld(oldWorldName);
         }
         Bukkit.broadcastMessage(getMessage("messages.commands.reset_success"));
 
@@ -290,14 +297,10 @@ public class Main extends JavaPlugin implements Listener {
 
     private World takeNextWorld() {
         String nextName = getConfig().getString("nextWorld", "");
-        World world = nextName.isEmpty() ? null : Bukkit.getWorld(nextName);
-        if (world == null && !nextName.isEmpty()) {
-            world = new WorldCreator(nextName).createWorld();
-        }
+        World world = nextName.isEmpty() ? null : createChallengeWorld(nextName);
         if (world == null) {
-            world = new WorldCreator("worlds/challenge_" + System.currentTimeMillis()).createWorld();
+            world = createChallengeWorld("worlds/challenge_" + System.currentTimeMillis());
         }
-        applyDifficulty(world);
         getConfig().set("nextWorld", "");
         return world;
     }
@@ -305,18 +308,14 @@ public class Main extends JavaPlugin implements Listener {
     // Haelt immer eine fertig generierte Welt mit geladenem Spawn bereit, damit der Reset sofort geht
     private void prepareNextWorld() {
         String nextName = getConfig().getString("nextWorld", "");
-        World world = nextName.isEmpty() ? null : Bukkit.getWorld(nextName);
-        if (world == null && !nextName.isEmpty()) {
-            world = new WorldCreator(nextName).createWorld();
-        }
+        World world = nextName.isEmpty() ? null : createChallengeWorld(nextName);
         if (world == null) {
             nextName = "worlds/challenge_" + System.currentTimeMillis();
-            world = new WorldCreator(nextName).createWorld();
+            world = createChallengeWorld(nextName);
             if (world == null) return;
             getConfig().set("nextWorld", nextName);
             saveConfig();
         }
-        applyDifficulty(world);
 
         Location spawn = world.getSpawnLocation();
         int centerX = spawn.getBlockX() >> 4;
@@ -328,11 +327,114 @@ public class Main extends JavaPlugin implements Listener {
         }
     }
 
+    // Jede Challenge-Welt bekommt einen eigenen Nether und ein eigenes End mit demselben Seed
+    private World createChallengeWorld(String name) {
+        World world = Bukkit.getWorld(name);
+        if (world == null) world = new WorldCreator(name).createWorld();
+        if (world == null) return null;
+        applyDifficulty(world);
+        loadDimension(name + NETHER_SUFFIX, World.Environment.NETHER, world.getSeed());
+        loadDimension(name + END_SUFFIX, World.Environment.THE_END, world.getSeed());
+        return world;
+    }
+
+    private void loadDimension(String name, World.Environment environment, long seed) {
+        World world = Bukkit.getWorld(name);
+        if (world == null) world = new WorldCreator(name).environment(environment).seed(seed).createWorld();
+        applyDifficulty(world);
+    }
+
+    private void unloadChallengeWorld(String name) {
+        // Die Hauptwelt des Servers samt world_nether/world_the_end nie entladen
+        if (name.equals(Bukkit.getWorlds().get(0).getName())) return;
+        for (String suffix : new String[]{"", NETHER_SUFFIX, END_SUFFIX}) {
+            if (Bukkit.getWorld(name + suffix) != null) Bukkit.unloadWorld(name + suffix, false);
+        }
+    }
+
+    public World getActiveDimension(World.Environment environment) {
+        String base = getConfig().getString("activeWorld", "world");
+        return switch (environment) {
+            case NETHER -> Bukkit.getWorld(base + NETHER_SUFFIX);
+            case THE_END -> Bukkit.getWorld(base + END_SUFFIX);
+            default -> Bukkit.getWorld(base);
+        };
+    }
+
+    private boolean isActiveChallengeWorld(World world) {
+        if (world == null) return false;
+        String base = getConfig().getString("activeWorld", "world");
+        String name = world.getName();
+        return name.equals(base) || name.equals(base + NETHER_SUFFIX) || name.equals(base + END_SUFFIX);
+    }
+
+    @EventHandler
+    public void onPlayerPortal(PlayerPortalEvent event) {
+        Location target = getPortalTarget(event.getFrom(), event.getCause());
+        if (target != null) event.setTo(target);
+    }
+
+    @EventHandler
+    public void onEntityPortal(EntityPortalEvent event) {
+        PlayerTeleportEvent.TeleportCause cause = event.getPortalType() == PortalType.ENDER
+                ? PlayerTeleportEvent.TeleportCause.END_PORTAL : PlayerTeleportEvent.TeleportCause.NETHER_PORTAL;
+        Location target = getPortalTarget(event.getFrom(), cause);
+        if (target != null) event.setTo(target);
+    }
+
+    // Leitet Portale aus der aktuellen Challenge-Welt in ihren eigenen Nether bzw. ihr eigenes End um
+    private Location getPortalTarget(Location from, PlayerTeleportEvent.TeleportCause cause) {
+        World fromWorld = from.getWorld();
+        if (!isActiveChallengeWorld(fromWorld)) return null;
+        World overworld = getActiveDimension(World.Environment.NORMAL);
+        World nether = getActiveDimension(World.Environment.NETHER);
+        World end = getActiveDimension(World.Environment.THE_END);
+        World.Environment env = fromWorld.getEnvironment();
+
+        if (cause == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL) {
+            if (env == World.Environment.NORMAL && nether != null) {
+                double y = Math.max(nether.getMinHeight() + 1, Math.min(from.getY(), 120));
+                return new Location(nether, from.getX() / 8, y, from.getZ() / 8, from.getYaw(), from.getPitch());
+            }
+            if (env == World.Environment.NETHER && overworld != null) {
+                return new Location(overworld, from.getX() * 8, from.getY(), from.getZ() * 8, from.getYaw(), from.getPitch());
+            }
+        } else if (cause == PlayerTeleportEvent.TeleportCause.END_PORTAL) {
+            if (env == World.Environment.NORMAL && end != null) {
+                createEndPlatform(end);
+                return new Location(end, 100.5, 49, 0.5, 90f, 0f);
+            }
+            if (env == World.Environment.THE_END && overworld != null) {
+                return getSafeSpawn(overworld);
+            }
+        }
+        return null;
+    }
+
+    private void createEndPlatform(World end) {
+        for (int x = 98; x <= 102; x++) {
+            for (int z = -2; z <= 2; z++) {
+                end.getBlockAt(x, 48, z).setType(Material.OBSIDIAN);
+                for (int y = 49; y <= 51; y++) end.getBlockAt(x, y, z).setType(Material.AIR);
+            }
+        }
+    }
+
+    private Location getSafeSpawn(World world) {
+        Location spawn = world.getSpawnLocation();
+        int safeY = world.getHighestBlockYAt(spawn.getBlockX(), spawn.getBlockZ(), org.bukkit.HeightMap.MOTION_BLOCKING);
+        spawn.setY(safeY + 1);
+        return spawn;
+    }
+
     @EventHandler
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         String activeWorldName = getConfig().getString("activeWorld", "world");
         World activeWorld = Bukkit.getWorld(activeWorldName);
         if (activeWorld == null) return;
+
+        // Bett oder Respawn-Anker in der aktuellen Challenge behalten
+        if ((event.isBedSpawn() || event.isAnchorSpawn()) && isActiveChallengeWorld(event.getRespawnLocation().getWorld())) return;
 
         Location spawn = activeWorld.getSpawnLocation();
         int safeY = activeWorld.getHighestBlockYAt(spawn.getBlockX(), spawn.getBlockZ(), org.bukkit.HeightMap.MOTION_BLOCKING);
@@ -354,7 +456,7 @@ public class Main extends JavaPlugin implements Listener {
         if (activeWorldName.equals(playerWorld)) return;
 
         // Spieler von vor diesem Update haben noch keine Markierung: nicht loeschen, wenn sie in der aktuellen Challenge sind
-        if (playerWorld == null && (p.getWorld().equals(activeWorld) || p.getWorld().getEnvironment() != World.Environment.NORMAL)) {
+        if (playerWorld == null && (isActiveChallengeWorld(p.getWorld()) || p.getWorld().getEnvironment() != World.Environment.NORMAL)) {
             data.set(challengeWorldKey, PersistentDataType.STRING, activeWorldName);
             return;
         }
@@ -425,10 +527,7 @@ public class Main extends JavaPlugin implements Listener {
     }
 
     private void loadActiveWorld() {
-        String activeWorldName = getConfig().getString("activeWorld", "world");
-        if (Bukkit.getWorld(activeWorldName) == null) {
-            new WorldCreator(activeWorldName).createWorld();
-        }
+        createChallengeWorld(getConfig().getString("activeWorld", "world"));
     }
 
     private void setupLanguage() {
