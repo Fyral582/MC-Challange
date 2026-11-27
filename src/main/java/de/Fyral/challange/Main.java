@@ -26,6 +26,9 @@ import org.bukkit.Difficulty;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.PortalType;
+import org.bukkit.Statistic;
+import org.bukkit.boss.DragonBattle;
+import org.bukkit.entity.EntityType;
 import org.bukkit.event.entity.EntityPortalEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -275,6 +278,10 @@ public class Main extends JavaPlugin implements Listener {
 
         getConfig().set("activeWorld", newWorld.getName());
         saveConfig();
+        // Die vorgenerierte Welt lief schon im Hintergrund, deshalb Uhrzeit und Wetter auf Anfang setzen
+        for (World.Environment env : World.Environment.values()) {
+            resetWorldClock(getActiveDimension(env));
+        }
 
         for (Player p : Bukkit.getOnlinePlayers()) {
             resetPlayerState(p, newWorld);
@@ -283,6 +290,7 @@ public class Main extends JavaPlugin implements Listener {
         newWorld.removePluginChunkTickets(this);
 
         // Erst entladen, wenn niemand mehr drin ist, sonst verweigert Bukkit das Unload
+        clearDragonBossBars();
         if (!oldWorldName.isEmpty() && !oldWorldName.equals(newWorld.getName())) {
             unloadChallengeWorld(oldWorldName);
         }
@@ -342,6 +350,51 @@ public class Main extends JavaPlugin implements Listener {
         World world = Bukkit.getWorld(name);
         if (world == null) world = new WorldCreator(name).environment(environment).seed(seed).createWorld();
         applyDifficulty(world);
+    }
+
+    private void resetWorldClock(World world) {
+        if (world == null) return;
+        world.setFullTime(0);
+        world.setStorm(false);
+        world.setThundering(false);
+        world.setWeatherDuration(0);
+        world.setThunderDuration(0);
+    }
+
+    // Die Drachen-Bossbar bleibt sonst bei Spielern haengen, die beim Reset im End waren
+    private void clearDragonBossBars() {
+        for (World world : Bukkit.getWorlds()) {
+            DragonBattle battle = world.getEnderDragonBattle();
+            if (battle == null) continue;
+            for (Player p : new ArrayList<>(battle.getBossBar().getPlayers())) {
+                if (!p.getWorld().equals(world)) battle.getBossBar().removePlayer(p);
+            }
+        }
+    }
+
+    private void resetStatistics(Player p) {
+        for (Statistic stat : Statistic.values()) {
+            try {
+                switch (stat.getType()) {
+                    case UNTYPED -> p.setStatistic(stat, 0);
+                    case BLOCK, ITEM -> {
+                        for (Material mat : Material.values()) {
+                            if (mat.isLegacy()) continue;
+                            if (stat.getType() == Statistic.Type.BLOCK ? !mat.isBlock() : !mat.isItem()) continue;
+                            if (p.getStatistic(stat, mat) != 0) p.setStatistic(stat, mat, 0);
+                        }
+                    }
+                    case ENTITY -> {
+                        for (EntityType type : EntityType.values()) {
+                            if (type == EntityType.UNKNOWN || !type.isAlive()) continue;
+                            if (p.getStatistic(stat, type) != 0) p.setStatistic(stat, type, 0);
+                        }
+                    }
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Manche Kombinationen gibt es in der aktuellen Version nicht
+            }
+        }
     }
 
     private void unloadChallengeWorld(String name) {
@@ -491,6 +544,7 @@ public class Main extends JavaPlugin implements Listener {
         p.setRespawnLocation(null, true);
         p.undiscoverRecipes(new ArrayList<>(p.getDiscoveredRecipes()));
         revokeAllAdvancements(p);
+        resetStatistics(p);
         if (world != null) {
             p.getPersistentDataContainer().set(challengeWorldKey, PersistentDataType.STRING, world.getName());
         }
