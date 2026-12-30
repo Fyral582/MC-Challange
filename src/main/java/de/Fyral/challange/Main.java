@@ -74,6 +74,7 @@ public class Main extends JavaPlugin implements Listener {
     private SharedHunger sharedHunger;
     private SharedArmor sharedArmor;
     private Presents presents;
+    private LetterBlocks letterBlocks;
     private GUI gui;
     private int secondsElapsed = 0;
 
@@ -107,6 +108,7 @@ public class Main extends JavaPlugin implements Listener {
         sharedHunger = new SharedHunger();
         sharedArmor = new SharedArmor();
         presents = new Presents();
+        letterBlocks = new LetterBlocks();
         gui = new GUI(this);
 
         blockRandomizer.setActive(getConfig().getBoolean("challenges.block_randomizer", false));
@@ -125,6 +127,7 @@ public class Main extends JavaPlugin implements Listener {
         sharedHunger.setActive(getConfig().getBoolean("challenges.shared_hunger", false));
         sharedArmor.setActive(getConfig().getBoolean("challenges.shared_armor", false));
         presents.setActive(getConfig().getBoolean("challenges.presents", false));
+        letterBlocks.setActive(getConfig().getBoolean("challenges.letter_blocks", false));
 
         if (isRunning) {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "tick unfreeze");
@@ -160,6 +163,7 @@ public class Main extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(sharedHunger, this);
         getServer().getPluginManager().registerEvents(sharedArmor, this);
         getServer().getPluginManager().registerEvents(presents, this);
+        getServer().getPluginManager().registerEvents(letterBlocks, this);
         getServer().getPluginManager().registerEvents(this, this);
 
         getServer().getScheduler().runTaskTimer(this, () -> {
@@ -173,6 +177,7 @@ public class Main extends JavaPlugin implements Listener {
                 randomEffekt.tick();
                 randomTeleport.tick();
                 presents.tick();
+                letterBlocks.tick();
             }
 
             int minutes = secondsElapsed / 60;
@@ -203,6 +208,7 @@ public class Main extends JavaPlugin implements Listener {
         getConfig().set("challenges.shared_hunger", sharedHunger.isActive());
         getConfig().set("challenges.shared_armor", sharedArmor.isActive());
         getConfig().set("challenges.presents", presents.isActive());
+        getConfig().set("challenges.letter_blocks", letterBlocks.isActive());
         getConfig().set("settings.backpack", backpack.isActive());
         saveConfig();
 
@@ -211,6 +217,7 @@ public class Main extends JavaPlugin implements Listener {
         }
 
         presents.clear();
+        letterBlocks.stop();
 
         if (database != null) {
             database.disconnect();
@@ -280,6 +287,7 @@ public class Main extends JavaPlugin implements Listener {
         getSharedHunger().reset();
         getSharedArmor().reset();
         getPresents().reset();
+        getLetterBlocks().reset();
         getBackpack().reset();
 
         String oldWorldName = getConfig().getString("activeWorld", "");
@@ -563,6 +571,7 @@ public class Main extends JavaPlugin implements Listener {
             Location spawn = world.getSpawnLocation();
             int safeY = world.getHighestBlockYAt(spawn.getBlockX(), spawn.getBlockZ(), org.bukkit.HeightMap.MOTION_BLOCKING);
             spawn.setY(safeY + 1);
+            p.setGliding(false);
             p.teleport(spawn);
         }
     }
@@ -703,12 +712,13 @@ public class Main extends JavaPlugin implements Listener {
     public SharedHunger getSharedHunger() { return sharedHunger; }
     public SharedArmor getSharedArmor() { return sharedArmor; }
     public Presents getPresents() { return presents; }
+    public LetterBlocks getLetterBlocks() { return letterBlocks; }
 
     public boolean isAnyChallengeActive() {
         return randomEffekt.isActive() || randomTeleport.isActive() || chunkWipe.isActive() ||
                 blockRandomizer.isActive() || entitySizeRandomizer.isActive() || ultraHardcore.isActive() ||
                 noCraftingTable.isActive() || noArmor.isActive() || randomCrafting.isActive() ||
                 sharedHealth.isActive() || sharedHunger.isActive() || sharedArmor.isActive() ||
-                presents.isActive();
+                presents.isActive() || letterBlocks.isActive();
     }
 }

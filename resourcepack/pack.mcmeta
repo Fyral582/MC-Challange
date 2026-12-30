@@ -1,6 +1,8 @@
 {
   "pack": {
+    "description": "Challenge Icons",
     "pack_format": 75,
-    "description": "Challenge Icons"
+    "min_format": 75,
+    "max_format": 75
   }
 }

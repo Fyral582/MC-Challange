@@ -3,6 +3,7 @@ package de.Fyral.challange.challanges;
 import de.Fyral.challange.Main;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -21,9 +22,13 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.scheduler.BukkitRunnable;
-import org.joml.Matrix4f;
+import org.bukkit.util.Transformation;
+import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
@@ -31,12 +36,17 @@ import java.util.UUID;
 public class Presents implements Listener {
 
     private static final int FRAME_TICKS = 2;
+    // Bewegungen werden nur alle paar Frames geschickt, der Client rechnet dazwischen selbst. Sonst fluten die Geschenke
+    // die Verbindung mit Paketen
+    private static final int FALL_STEP = 5;
     private static final int FALL_FRAMES = 35;
-    private static final int OPEN_SECONDS = 60;
     private static final int SHAKE_FRAMES = 30;
+    private static final int OPEN_STEP = 2;
     private static final int LID_FRAMES = 10;
     private static final int SHRINK_FRAMES = 6;
-    private static final float DROP_HEIGHT = 12f;
+    private static final int DROP_HEIGHT = 12;
+    private static final int FOLLOW_DISTANCE = 8;
+    private static final int MAX_WAITING = 3;
 
     private static final Material[][] COLORS = {
             {Material.RED_CONCRETE, Material.GOLD_BLOCK},
@@ -49,7 +59,7 @@ public class Presents implements Listener {
     private boolean isActive = false;
     private int secondsUntilNextPresent;
     private final Random random = new Random();
-    private final PresentLoot loot = new PresentLoot();
+    private final PresentLoot loot = new PresentLoot(this::dropPresent);
     private final List<Present> presents = new ArrayList<>();
 
     public Presents() {
@@ -87,13 +97,13 @@ public class Presents implements Listener {
     }
 
     public void reset() {
-        loot.cancelPending();
         clear();
         setRandomTime();
         saveState();
     }
 
     public void clear() {
+        loot.cancelPending();
         for (Present present : new ArrayList<>(presents)) present.remove();
     }
 
@@ -103,28 +113,50 @@ public class Presents implements Listener {
     }
 
     private void spawnPresent(Player owner) {
+        // Ungeoeffnete Geschenke bleiben, aber wer AFK ist, soll nicht unbegrenzt viele ansammeln
+        long waiting = presents.stream().filter(present -> present.owner.equals(owner.getUniqueId())).count();
+        if (waiting >= MAX_WAITING) return;
+        dropPresent(owner);
+    }
+
+    private void dropPresent(Player owner) {
         presents.add(new Present(owner, findLandingSpot(owner)));
         owner.sendMessage(Main.getInstance().getMessage("messages.presents.incoming"));
         owner.playSound(owner.getLocation(), Sound.BLOCK_BELL_USE, 1f, 1.6f);
     }
 
-    // Sucht auf Hoehe des Spielers statt an der Oberflaeche, damit es auch in Hoehlen und im Nether klappt
+    // Nur Plaetze direkt neben dem Spieler, die er sieht. Sonst landet das Geschenk unter der Erde hinter einer Wand
     private Location findLandingSpot(Player player) {
-        Location base = player.getLocation();
-        for (int attempt = 0; attempt < 20; attempt++) {
-            int dx = random.nextInt(9) - 4;
-            int dz = random.nextInt(9) - 4;
-            if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
-
-            for (int dy = 2; dy >= -4; dy--) {
-                Block feet = base.getWorld().getBlockAt(base.getBlockX() + dx, base.getBlockY() + dy, base.getBlockZ() + dz);
-                if (feet.isPassable() && !feet.isLiquid() && feet.getRelative(0, 1, 0).isPassable()
-                        && feet.getRelative(0, -1, 0).isSolid()) {
-                    return feet.getLocation().add(0.5, 0, 0.5);
+        Block base = player.getLocation().getBlock();
+        List<Location> spots = new ArrayList<>();
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                for (int dy = 1; dy >= -2; dy--) {
+                    Block feet = base.getRelative(dx, dy, dz);
+                    if (!feet.isPassable() || feet.isLiquid() || !feet.getRelative(0, 1, 0).isPassable()
+                            || !feet.getRelative(0, -1, 0).isSolid()) continue;
+                    Location spot = feet.getLocation().add(0.5, 0, 0.5);
+                    if (canSee(player, spot)) spots.add(spot);
                 }
             }
         }
-        return base.getBlock().getLocation().add(0.5, 0, 0.5);
+        // Im engen Schacht oder in der Luft bleibt nur der Platz des Spielers selbst
+        if (spots.isEmpty()) return base.getLocation().add(0.5, 0, 0.5);
+        Collections.shuffle(spots, random);
+        return spots.get(0);
+    }
+
+    private boolean canSee(Player player, Location spot) {
+        Location eye = player.getEyeLocation();
+        Vector direction = spot.clone().add(0, 0.6, 0).toVector().subtract(eye.toVector());
+        return player.getWorld().rayTraceBlocks(eye, direction, direction.length(), FluidCollisionMode.NEVER, true) == null;
+    }
+
+    private int freeHeightAbove(Location spot) {
+        int height = 0;
+        while (height < DROP_HEIGHT && spot.getBlock().getRelative(0, height + 2, 0).isPassable()) height++;
+        return height;
     }
 
     @EventHandler
@@ -146,10 +178,12 @@ public class Presents implements Listener {
     private class Present extends BukkitRunnable {
 
         private final UUID owner;
-        private final Location location;
+        private final Material[] colors = COLORS[random.nextInt(COLORS.length)];
         private final List<Part> parts = new ArrayList<>();
-        private final Interaction hitbox;
-        private final TextDisplay label;
+        private final int dropHeight;
+        private Location location;
+        private Interaction hitbox;
+        private TextDisplay label;
 
         private State state = State.FALLING;
         private int frame = 0;
@@ -158,9 +192,16 @@ public class Presents implements Listener {
 
         Present(Player owner, Location location) {
             this.owner = owner.getUniqueId();
+            // In Hoehlen nur ab der Decke fallen lassen, sonst steckt das Geschenk erst im Stein
+            this.dropHeight = freeHeightAbove(location);
+            build(location);
+            render(0, dropHeight, 1f, 0f, 0f, 0f);
+            runTaskTimer(Main.getInstance(), 1L, FRAME_TICKS);
+        }
+
+        private void build(Location location) {
             this.location = location;
             World world = location.getWorld();
-            Material[] colors = COLORS[random.nextInt(COLORS.length)];
 
             // Kiste mit Schleifenband
             addPart(colors[0], 0.9f, 0.7f, 0.9f, 0, 0, 0, false);
@@ -184,9 +225,6 @@ public class Presents implements Listener {
                 t.setBillboard(Display.Billboard.CENTER);
                 t.setPersistent(false);
             });
-
-            render(DROP_HEIGHT, 1f, 0f, 0f, 0f);
-            runTaskTimer(Main.getInstance(), 1L, FRAME_TICKS);
         }
 
         private void addPart(Material material, float width, float height, float depth, float x, float y, float z, boolean lid) {
@@ -195,7 +233,6 @@ public class Presents implements Listener {
                 d.setBrightness(new Display.Brightness(15, 15));
                 d.setGlowing(true);
                 d.setGlowColorOverride(Color.YELLOW);
-                d.setInterpolationDuration(FRAME_TICKS);
                 d.setPersistent(false);
             });
             parts.add(new Part(display, width, height, depth, x, y, z, lid));
@@ -222,11 +259,14 @@ public class Presents implements Listener {
         }
 
         private void fall() {
-            float left = 1f - (float) frame / FALL_FRAMES;
-            yaw += 0.25f;
-            render(DROP_HEIGHT * left, 1f, (float) Math.sin(frame * 0.35f) * 0.25f * left, 0f, 0f);
             World world = location.getWorld();
-            world.spawnParticle(Particle.SNOWFLAKE, location.clone().add(0, DROP_HEIGHT * left + 1, 0), 3, 0.3, 0.3, 0.3, 0.01);
+            if (frame % FALL_STEP == 1) {
+                int target = frame - 1 + FALL_STEP;
+                float left = 1f - (float) target / FALL_FRAMES;
+                yaw += 0.45f;
+                render(FALL_STEP, dropHeight * left, 1f, (target / FALL_STEP % 2 == 0 ? 0.2f : -0.2f) * left, 0f, 0f);
+                world.spawnParticle(Particle.SNOWFLAKE, location.clone().add(0, dropHeight * left + 2, 0), 8, 0.3, 0.8, 0.3, 0.01);
+            }
 
             if (frame >= FALL_FRAMES) {
                 world.playSound(location, Sound.BLOCK_WOOL_PLACE, 1.5f, 0.8f);
@@ -240,39 +280,30 @@ public class Presents implements Listener {
         private void waitForPlayer() {
             // Kleiner Huepfer alle zwei Sekunden, damit man das Geschenk bemerkt
             int hop = frame % 20;
-            float height = hop < 6 ? (float) Math.sin(Math.PI * hop / 6) * 0.35f : 0f;
-            yaw += 0.03f;
-            render(height, 1f, 0f, 0f, 0f);
+            if (hop == 1) render(2, 0.35f, 1f, 0f, 0f, 0f);
+            if (hop == 3) render(2, 0f, 1f, 0f, 0f, 0f);
 
-            int framesPerSecond = 20 / FRAME_TICKS;
-            int secondsLeft = OPEN_SECONDS - frame / framesPerSecond;
-            if (frame % framesPerSecond == 1) {
-                Player player = Bukkit.getPlayer(owner);
-                label.setText(Main.getInstance().getMessage("messages.presents.label")
-                        .replace("%player%", player != null ? player.getName() : "?")
-                        .replace("%time%", String.valueOf(secondsLeft)));
-                location.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, location.clone().add(0, 0.6, 0), 4, 0.6, 0.4, 0.6, 0);
+            if (frame % (20 / FRAME_TICKS) != 1) return;
+            Player player = Bukkit.getPlayer(owner);
+            if (player != null && canPlay(player)) {
+                followOwner(player);
+                label.setText(Main.getInstance().getMessage("messages.presents.waiting").replace("%player%", player.getName()));
             }
-
-            if (secondsLeft <= 0) openByItself();
+            location.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, location.clone().add(0, 0.6, 0), 4, 0.6, 0.4, 0.6, 0);
         }
 
-        // Kneifen gilt nicht: Wer sein Geschenk ignoriert, bekommt es trotzdem ab
-        private void openByItself() {
-            Player player = Bukkit.getPlayer(owner);
-            if (player == null || !canPlay(player)) {
-                remove();
-                return;
-            }
-            player.sendMessage(Main.getInstance().getMessage("messages.presents.opens_itself"));
+        // Kneifen gilt nicht: Wer weglaeuft oder die Dimension wechselt, hat das Geschenk gleich wieder neben sich
+        private void followOwner(Player player) {
             boolean nearby = hitbox.isValid() && player.getWorld().equals(location.getWorld())
-                    && player.getLocation().distanceSquared(location) < 32 * 32;
-            if (nearby) {
-                open(player);
-            } else {
-                remove();
-                loot.give(player, player.getLocation());
-            }
+                    && player.getLocation().distanceSquared(location) <= FOLLOW_DISTANCE * FOLLOW_DISTANCE;
+            if (nearby) return;
+
+            // Neu bauen statt teleportieren, weil die alten Entities mit ihrem Chunk schon entladen sein koennen
+            removeEntities();
+            build(findLandingSpot(player));
+            render(0, 0f, 1f, 0f, 0f, 0f);
+            location.getWorld().spawnParticle(Particle.POOF, location, 15, 0.5, 0.3, 0.5, 0.05);
+            location.getWorld().playSound(location, Sound.ENTITY_ITEM_PICKUP, 0.7f, 0.7f);
         }
 
         private void animateOpening() {
@@ -282,9 +313,10 @@ public class Presents implements Listener {
             if (frame <= SHAKE_FRAMES) {
                 // Immer staerkeres Wackeln und Pulsieren mit steigenden Toenen
                 float progress = (float) frame / SHAKE_FRAMES;
-                float tilt = (float) Math.sin(frame * 1.9f) * 0.3f * progress;
-                float scale = 1f + progress * 0.25f + (float) Math.sin(frame * 1.2f) * 0.08f * progress;
-                render(0f, scale, tilt, 0f, 0f);
+                if (frame % OPEN_STEP == 1) {
+                    boolean left = frame / OPEN_STEP % 2 == 0;
+                    render(OPEN_STEP, 0f, 1f + progress * 0.25f, (left ? 0.3f : -0.3f) * progress, 0f, 0f);
+                }
                 if (frame % (progress < 0.5f ? 4 : 2) == 0) {
                     world.playSound(location, Sound.BLOCK_NOTE_BLOCK_PLING, 1f, 0.5f + progress * 1.5f);
                     world.spawnParticle(Particle.ENCHANT, center, 15, 0.4, 0.4, 0.4, 1);
@@ -300,8 +332,10 @@ public class Presents implements Listener {
                 world.spawnParticle(Particle.TOTEM_OF_UNDYING, center, 60, 0.2, 0.3, 0.2, 0.4);
             }
             if (lidFrame <= LID_FRAMES) {
-                float progress = (float) lidFrame / LID_FRAMES;
-                render(0f, 1.25f, 0f, 3.5f * progress, progress * 7f);
+                if (lidFrame % OPEN_STEP == 1) {
+                    float progress = (float) (lidFrame - 1 + OPEN_STEP) / LID_FRAMES;
+                    render(OPEN_STEP, 0f, 1.25f, 0f, 3.5f * progress, progress * 4f);
+                }
                 world.spawnParticle(Particle.END_ROD, center, 6, 0.1, 0.1, 0.1, 0.12);
                 return;
             }
@@ -310,37 +344,41 @@ public class Presents implements Listener {
             if (shrinkFrame == 1) {
                 Player player = Bukkit.getPlayer(opener);
                 if (player != null && canPlay(player)) loot.give(player, location);
+                render(SHRINK_FRAMES, 0f, 0.01f, 0f, 3.5f, 4f);
             }
-            if (shrinkFrame <= SHRINK_FRAMES) {
-                render(0f, Math.max(0.01f, 1.25f * (1f - (float) shrinkFrame / SHRINK_FRAMES)), 0f, 3.5f, 7f);
-                return;
-            }
-            remove();
+            if (shrinkFrame > SHRINK_FRAMES) remove();
         }
 
-        private void render(float height, float scale, float tilt, float lidHeight, float lidSpin) {
+        // Schickt die Zielposition, die der Client innerhalb der angegebenen Frames erreicht
+        private void render(int frames, float height, float scale, float tilt, float lidHeight, float lidSpin) {
+            Quaternionf boxRotation = new Quaternionf().rotateZ(tilt).rotateY(yaw);
             for (Part part : parts) {
-                Matrix4f matrix = new Matrix4f()
-                        .translate(0, height, 0)
-                        .rotateZ(tilt)
-                        .rotateY(yaw)
-                        .scale(scale);
-                if (part.lid()) {
-                    matrix.translate(0, lidHeight, 0)
-                            .translate(0, 0.8f, 0).rotateX(lidSpin).translate(0, -0.8f, 0);
-                }
                 // Block-Displays drehen sich um die Ecke, deshalb jedes Teil um die halbe Breite verschieben
-                matrix.translate(part.x() - part.width() / 2, part.y(), part.z() - part.depth() / 2)
-                        .scale(part.width(), part.height(), part.depth());
+                Vector3f corner = new Vector3f(part.x() - part.width() / 2, part.y(), part.z() - part.depth() / 2);
+                Quaternionf rotation = new Quaternionf(boxRotation);
+                if (part.lid()) {
+                    Quaternionf spin = new Quaternionf().rotateX(lidSpin);
+                    corner.sub(0, 0.8f, 0).rotate(spin).add(0, 0.8f + lidHeight, 0);
+                    rotation.mul(spin);
+                }
+                corner.mul(scale).rotate(boxRotation).add(0, height, 0);
+                Vector3f size = new Vector3f(part.width(), part.height(), part.depth()).mul(scale);
+
+                part.display().setInterpolationDuration(frames * FRAME_TICKS);
                 part.display().setInterpolationDelay(0);
-                part.display().setTransformationMatrix(matrix);
+                part.display().setTransformation(new Transformation(corner, rotation, size, new Quaternionf()));
             }
         }
 
         void remove() {
             cancel();
             presents.remove(this);
+            removeEntities();
+        }
+
+        private void removeEntities() {
             for (Part part : parts) part.display().remove();
+            parts.clear();
             for (Entity entity : List.of(hitbox, label)) entity.remove();
         }
     }

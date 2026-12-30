@@ -62,6 +62,7 @@ public class GUI implements Listener {
         inv.setItem(19, createCustomItem(Material.COOKED_BEEF, "shared_hunger", plugin.getSharedHunger().isActive() ? plugin.getMessage("messages.gui.shared_hunger_active") : plugin.getMessage("messages.gui.shared_hunger_inactive")));
         inv.setItem(20, createCustomItem(Material.DIAMOND_CHESTPLATE, "shared_armor", plugin.getSharedArmor().isActive() ? plugin.getMessage("messages.gui.shared_armor_active") : plugin.getMessage("messages.gui.shared_armor_inactive")));
         inv.setItem(21, createCustomItem(Material.CHEST, "presents", plugin.getPresents().isActive() ? plugin.getMessage("messages.gui.presents_active") : plugin.getMessage("messages.gui.presents_inactive")));
+        inv.setItem(23, createCustomItem(Material.OAK_SIGN, "letter_blocks", plugin.getLetterBlocks().isActive() ? plugin.getMessage("messages.gui.letter_blocks_active") : plugin.getMessage("messages.gui.letter_blocks_inactive")));
         inv.setItem(22, createCustomItem(Material.NETHER_STAR, "challenge_start", plugin.getMessage("messages.gui.challenge_start")));
     }
 
@@ -185,6 +186,11 @@ public class GUI implements Listener {
             boolean newState = !plugin.getPresents().isActive();
             plugin.getPresents().setActive(newState);
             plugin.getConfig().set("challenges.presents", newState);
+            update = true;
+        } else if (slot == 23) {
+            boolean newState = !plugin.getLetterBlocks().isActive();
+            plugin.getLetterBlocks().setActive(newState);
+            plugin.getConfig().set("challenges.letter_blocks", newState);
             update = true;
         } else if (slot == 22) {
             if (plugin.isRunning()) {

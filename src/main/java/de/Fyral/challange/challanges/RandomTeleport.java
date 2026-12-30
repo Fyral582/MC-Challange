@@ -49,10 +49,10 @@ public class RandomTeleport {
         World end = Bukkit.getWorld(worldName + "_the_end");
         if (end == null) end = Bukkit.getWorld("world_the_end");
 
+        // Alle landen am selben Ort, gesucht wird er nur fuer den ersten Spieler
+        Location safeLocation = null;
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getGameMode() == GameMode.SPECTATOR) continue;
-
-            Location safeLocation = null;
 
             while (safeLocation == null) {
                 World targetWorld = overworld;
@@ -95,6 +95,7 @@ public class RandomTeleport {
                 }
             }
 
+            player.setGliding(false);
             player.teleport(safeLocation);
 
             String dimDisplay = Main.getInstance().getMessage("messages.randomteleport.world_overworld");
