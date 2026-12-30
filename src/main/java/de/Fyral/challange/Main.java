@@ -73,6 +73,7 @@ public class Main extends JavaPlugin implements Listener {
     private SharedHealth sharedHealth;
     private SharedHunger sharedHunger;
     private SharedArmor sharedArmor;
+    private Presents presents;
     private GUI gui;
     private int secondsElapsed = 0;
 
@@ -105,6 +106,7 @@ public class Main extends JavaPlugin implements Listener {
         sharedHealth = new SharedHealth();
         sharedHunger = new SharedHunger();
         sharedArmor = new SharedArmor();
+        presents = new Presents();
         gui = new GUI(this);
 
         blockRandomizer.setActive(getConfig().getBoolean("challenges.block_randomizer", false));
@@ -122,6 +124,7 @@ public class Main extends JavaPlugin implements Listener {
         sharedHealth.setActive(getConfig().getBoolean("challenges.shared_health", false));
         sharedHunger.setActive(getConfig().getBoolean("challenges.shared_hunger", false));
         sharedArmor.setActive(getConfig().getBoolean("challenges.shared_armor", false));
+        presents.setActive(getConfig().getBoolean("challenges.presents", false));
 
         if (isRunning) {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "tick unfreeze");
@@ -156,6 +159,7 @@ public class Main extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(sharedHealth, this);
         getServer().getPluginManager().registerEvents(sharedHunger, this);
         getServer().getPluginManager().registerEvents(sharedArmor, this);
+        getServer().getPluginManager().registerEvents(presents, this);
         getServer().getPluginManager().registerEvents(this, this);
 
         getServer().getScheduler().runTaskTimer(this, () -> {
@@ -168,6 +172,7 @@ public class Main extends JavaPlugin implements Listener {
                 entitySizeRandomizer.tick();
                 randomEffekt.tick();
                 randomTeleport.tick();
+                presents.tick();
             }
 
             int minutes = secondsElapsed / 60;
@@ -197,12 +202,15 @@ public class Main extends JavaPlugin implements Listener {
         getConfig().set("challenges.shared_health", sharedHealth.isActive());
         getConfig().set("challenges.shared_hunger", sharedHunger.isActive());
         getConfig().set("challenges.shared_armor", sharedArmor.isActive());
+        getConfig().set("challenges.presents", presents.isActive());
         getConfig().set("settings.backpack", backpack.isActive());
         saveConfig();
 
         if (backpack != null) {
             backpack.save();
         }
+
+        presents.clear();
 
         if (database != null) {
             database.disconnect();
@@ -271,6 +279,7 @@ public class Main extends JavaPlugin implements Listener {
         getSharedHealth().reset();
         getSharedHunger().reset();
         getSharedArmor().reset();
+        getPresents().reset();
         getBackpack().reset();
 
         String oldWorldName = getConfig().getString("activeWorld", "");
@@ -693,11 +702,13 @@ public class Main extends JavaPlugin implements Listener {
     public SharedHealth getSharedHealth() { return sharedHealth; }
     public SharedHunger getSharedHunger() { return sharedHunger; }
     public SharedArmor getSharedArmor() { return sharedArmor; }
+    public Presents getPresents() { return presents; }
 
     public boolean isAnyChallengeActive() {
         return randomEffekt.isActive() || randomTeleport.isActive() || chunkWipe.isActive() ||
                 blockRandomizer.isActive() || entitySizeRandomizer.isActive() || ultraHardcore.isActive() ||
                 noCraftingTable.isActive() || noArmor.isActive() || randomCrafting.isActive() ||
-                sharedHealth.isActive() || sharedHunger.isActive() || sharedArmor.isActive();
+                sharedHealth.isActive() || sharedHunger.isActive() || sharedArmor.isActive() ||
+                presents.isActive();
     }
 }

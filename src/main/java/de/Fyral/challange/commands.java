@@ -105,6 +105,7 @@ public class commands implements CommandExecutor {
             sender.sendMessage(plugin.getMessage("messages.activechallanges.shared_health") + " " + (plugin.getSharedHealth().isActive() ? plugin.getMessage("messages.activechallanges.active") : plugin.getMessage("messages.activechallanges.inactive")));
             sender.sendMessage(plugin.getMessage("messages.activechallanges.shared_hunger") + " " + (plugin.getSharedHunger().isActive() ? plugin.getMessage("messages.activechallanges.active") : plugin.getMessage("messages.activechallanges.inactive")));
             sender.sendMessage(plugin.getMessage("messages.activechallanges.shared_armor") + " " + (plugin.getSharedArmor().isActive() ? plugin.getMessage("messages.activechallanges.active") : plugin.getMessage("messages.activechallanges.inactive")));
+            sender.sendMessage(plugin.getMessage("messages.activechallanges.presents") + " " + (plugin.getPresents().isActive() ? plugin.getMessage("messages.activechallanges.active") : plugin.getMessage("messages.activechallanges.inactive")));
             sender.sendMessage(plugin.getMessage("messages.activechallanges.backpack") + " " + (plugin.getBackpack().isActive() ? plugin.getMessage("messages.activechallanges.active") : plugin.getMessage("messages.activechallanges.inactive")));
             return true;
         }
